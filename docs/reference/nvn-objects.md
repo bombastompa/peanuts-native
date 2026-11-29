@@ -369,6 +369,16 @@ Games read this count as a position in their own command memory and size their h
 - **Budget regression:** the `--cpu` path also uses a synthetic event, clock and condition-wait deadline to exercise the actual `mtl_wait_at` function without a Metal device. Run with `DM_NVN_FAST_WAKE=0/1` and `DM_NVN_WAITS=0/1`; no gameplay or FPS improvement is inferred from these timeout cases.
 - **Found on:** [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md): it reads 5 timestamp reports a frame right after the wait (its interval controller and dynamic resolution), which is why the waiter makes them itself. Wake after the GPU end 0.29 → 0.08 ms on an M2 Max, 0.147 ms on an iPhone 17 Pro Max.
 
+<!-- PEANUTS(upstream-candidate) begin -->
+### Android zero-timeout polls lag behind completed GPU work
+
+- **Symptom:** `nvnSyncWait(sync, 0)` returns a timeout after the GPU has finished. A game can exhaust a small timing-query pool while the completion thread is delayed.
+- **Cause:** `vka_wait_done` read only `g_done`, which feedback publishes after applying CPU-side reports and events. The GPU timeline can already be ahead. Reading that timeline and trying to claim completion is still insufficient: a busy CPU completion owner also caused a false timeout, although the GPU was finished.
+- **Fix** (`vka_dev.c`): a poll reads the GPU timeline and completes its records through the same serialized `post_complete` path as feedback. When the GPU is done, it synchronizes with any existing CPU owner before publishing success. A zero-timeout poll still never waits for unfinished GPU work. Completion is published only after the writes, with one owner across polling, feedback and CPU-only completion. Deferred resource destruction stays on the completion thread because a polling caller may hold a resource lock.
+- **Check:** `python3 -m unittest dm.tools.tests.test_vka_fence_poll` exercises production publication, polling and completion code with a controlled timeline. It covers delayed feedback, unfinished GPU work, failed counter reads, a paused completion owner, concurrent polling, and reuse beyond the 4,096-record ring. The initial timeline fix fails the paused-owner case; serialization passes it. AddressSanitizer, UndefinedBehaviorSanitizer and ThreadSanitizer pass. All four portable cases also pass on Android ARM64. On Adreno 830 with Mr Purple T30, eight diagnostic 250 ms pauses while holding completion ownership were survived in one 100-second run that loaded a copied later-game save at about 60 fps. No crash or GPU hang was recorded; the original save was unchanged. Subsequent manual play passed the affected route and continued to later saves without another reported completion crash.
+- **Found on:** Metroid Prime 4: Beyond, Switch 1 update 1.1.0, main build `8275fbe1ec5191c279f3a943ad8524f4` ([profile](https://github.com/seedds/nxnative/tree/main/dm/games/010019A01E2F2000)). Its three-entry timing pool popped an empty free list at `main+0x115a2c`, first after the opening boss and again during later exploration. A diagnostic 250 ms delay of feedback reproduced that instruction during startup on Adreno 830 with Mr Purple T30. The initial timeline fix survived delayed feedback, but a delay while completion ownership was held reproduced the same crash. The revised serialization passes the forced-owner device run described above. A manual run of the initial fix passed the later crash location, so the natural failure is intermittent. The system-driver attempt was blocked by the launcher requiring Turnip.
+<!-- PEANUTS end -->
+
 ### `nvnQueueFinish` waits for the GPU, not the display
 
 - **Symptom:** loading screens many times slower on the iPhone than on the Mac (Three Houses' first loading screen 78 s on the iPhone, 5 s on the Mac).
@@ -593,6 +603,16 @@ Games read this count as a position in their own command memory and size their h
 - **Fix:** a sampled texture in a sparse pool (not a render target, image, linear or buffer texture) is now uploaded like a packaged one, through the pool's page table ([Textures read through a 4 KB page table of a sparse pool](#textures-read-through-a-4-kb-page-table-of-a-sparse-pool)).
 - **Found on:** [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md): the hunter's innerwear (ASTC 6x6) came out magenta and the face black.
 
+<!-- PEANUTS(upstream-candidate) begin -->
+### Sparse volume uploads stall area loading on Android
+
+- **Symptom:** entering an area pauses for about a second with hundreds of thousands of minor page faults on the replay thread. Six sparse textures upload over 1 GiB even though only a few MiB of their pages are mapped.
+- **Cause:** `upload_sparse_parts` split 2D uploads into changed bands but gathered and deswizzled each 3D mip level whole. A single changed mapping or dirty page made it stage the entire volume again.
+- **Fix** (`vka_tex.c`, `nvn_deswizzle.c`): 3D uploads use contiguous block rows within each block layer along depth, from the level's actual block geometry. Only changed bands are uploaded; newly unmapped bands are zeroed from the shared zero buffer. Decoding a band keeps the original storage offsets and packs only its rows and slices into staging. There is no game-specific switch or change to texture contents.
+- **Check:** `t_tex` compares partial slabs against whole decodes at different mip levels, odd dimensions, packaged layouts and both GOB orders. `test_vka_sparse_volume.py` runs the production uploader and deswizzler against a CPU copy sink: first uploads, no changes, CPU writes, mapping removal, the clipped last slab, fully mapped volumes and the existing 2D path. Sanitizer checks pass. A later route used wider 1664x448 volumes, where a changed depth slab still staged 39.8 / 79.6 MiB despite only 1.6 MiB being mapped; a door frame spent 177.5 ms on the replay CPU. The row-band refinement passes 6,377 texture checks and the production upload comparison, including independent changes and removals within one slab. A synthetic changed page at that width and height stages 0.8125 / 1.625 MiB instead of 5.6875 / 11.375 MiB for a full slab (DXT1 / BC6H); the player reports loading is mostly fixed with the refined Android build on T30. This was not a controlled same-route comparison. The player confirmed the earlier slab fix resolved the zone-loading stutter on the original route with Mr Purple T30. The subsequent live log shows 5.5–22.0 MiB DXT1 and 11.0–49.5 MiB BC6H changed-volume uploads in the sampled events, rather than 173.2 / 346.5 MiB whole volumes. This is not a claim about all loading stalls or the separate visor and visual issues.
+- **Found on:** Metroid Prime 4: Beyond, Switch 1 update 1.1.0 ([profile](https://github.com/seedds/nxnative/tree/main/dm/games/010019A01E2F2000)), Adreno 830 / Mr Purple T30. A bounded capture recorded 809.6 ms in the texture-refresh scan: five 173.2 MiB DXT1 volumes and one 346.5 MiB BC6H volume were uploaded again, while each had only 2.9–4.2 MiB mapped.
+<!-- PEANUTS end -->
+
 ### Dirty-page ranges of pools that share a host page
 
 - **Symptom:** some textures are re-uploaded every frame (several MB per frame).
@@ -720,6 +740,15 @@ Games read this count as a position in their own command memory and size their h
 - **Symptom:** an abort in device setup when `nvnTexturePoolGetSize` / `nvnSamplerPoolGetSize` returned 0.
 - **Fix:** implemented: `nvnTexturePoolGetSize` / `nvnSamplerPoolGetSize` and their memory pool / offset getters; `nvnCommandBufferFenceSync`, which Unreal's RHI records in its command buffers ([Fence syncs recorded in command buffers](#fence-syncs-recorded-in-command-buffers)); `nvnTextureGetTextureAddress` (pool address + offset, as `nvnMemoryPoolGetBufferAddress`); `nvnCommandBufferGetCommandMemorySize` (used + free, as in NVN; `GetCommandMemoryFree` is what is left in the current segment).
 - **Found on:** [Octopath Traveler 0](../../dm/games/01005270232F2000/README.md) (the pool getters and `nvnCommandBufferFenceSync`, new with Unreal); [DRAGON QUEST XI S](../../dm/games/01006C300E9F0000/README.md) (Unreal Engine 4.18: `nvnTextureGetTextureAddress`, `nvnCommandBufferGetCommandMemorySize`).
+
+<!-- PEANUTS(upstream-candidate) begin -->
+### Texture builder channel getter leaves outputs unset
+
+- **Symptom:** repeated `nvnTextureBuilderGetSwizzle` unimplemented-call warnings; the caller's four output values remain unset.
+- **Cause:** `TextureBuilderSetSwizzle` and `TextureGetSwizzle` existed, but the builder getter was still a void stub. Prime 4 copies the returned stack values into its texture descriptor at `main+0x1eaf3c` (build `8275fbe1ec5191c279f3a943ad8524f4`).
+- **Fix:** return the stored channel mapping, or R/G/B/A after `SetDefaults`, using the same packed values as the setter. Regression cases cover default, two explicit mappings and reset; the actual functions also pass a small C fixture on macOS and Android. The full `t_nvn` suite is blocked on this Mac by its SDK lacking Metal 4 declarations. A connection to the visor artifacts has not been established.
+- **Found on:** [Metroid Prime 4: Beyond](../../dm/games/010019A01E2F2000/README.md).
+<!-- PEANUTS end -->
 
 ### Builder storage getters
 

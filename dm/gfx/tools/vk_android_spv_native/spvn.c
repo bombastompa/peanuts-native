@@ -1682,7 +1682,7 @@ enum {
     P_PROMOTE_LOCALS, P_LOOP_POOL_SEARCH, P_BUFFER_TEXTURES_SPLIT, P_NONUNIFORM_ARRAYS, P_RESOURCES, P_SET_BINDING, P_IMAGE_ATOMIC, P_IMAGE_WRITES, P_CACHE_RAW_LOADS,
     P_INIT_OUTPUTS, P_IO, P_PER_PRIMITIVE_INPUTS, P_GL_DEPTH, P_HAS_SPEC_ID, P_ALPHA_TEST, P_INT_OUTPUTS, P_CONST_WRITTEN_OUTPUTS, P_RETYPE_OUTPUTS, P_SHUFFLE_PRECHECK,
     P_INTEGER_ONLY_INPUTS, P_PRIVATE_VIEWPORT_MASK, P_CAPS, P_EXTS, P_INT_TYPE, P_SCALAR_OF, P_BLOCK_ROWS, P_FUNCTIONS_NAMED, P_SUBGROUP_USED, P_TESS_MODES_SET,
-    P_INS_WORDS, P_NINS,
+    P_INS_WORDS, P_NINS, P_TYPE_OP, P_STRIP_ARRAYS,   /* PEANUTS(upstream-candidate): interface array reflection */
 };
 
 EXPORT const char *spvn_source(void) { return SPVN_SOURCE; }
@@ -1760,6 +1760,13 @@ EXPORT int64_t spvn_call(M *m, int pass, const int64_t *a, size_t na)
         Ins *x = m->ins[a[0]]; res_clear(m); for (uint32_t i = 0; i < x->n; i++) res_push(m, x->w[i]); r = x->n; break;
     }
     case P_NINS: r = (int64_t)m->nins; break;
+    /* PEANUTS(upstream-candidate) begin: Python Module.op / strip_arrays for interface arrays */
+    case P_TYPE_OP: NEED(1); r = op_of(m, U32(m, a[0])) + 1; break;   /* None = 0, not Fallback */
+    case P_STRIP_ARRAYS: {
+        NEED(1); uint64_t count; uint32_t el = strip_arrays(m, U32(m, a[0]), &count);
+        res_clear(m); res_push(m, el); res_push(m, (int64_t)count); break;
+    }
+    /* PEANUTS end */
     default: FAIL(m);
     }
 #undef NEED

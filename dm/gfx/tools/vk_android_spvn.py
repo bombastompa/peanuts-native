@@ -81,7 +81,7 @@ available = LIB is not None
  P_PROMOTE_LOCALS, P_LOOP_POOL_SEARCH, P_BUFFER_TEXTURES_SPLIT, P_NONUNIFORM_ARRAYS, P_RESOURCES, P_SET_BINDING, P_IMAGE_ATOMIC, P_IMAGE_WRITES, P_CACHE_RAW_LOADS,
  P_INIT_OUTPUTS, P_IO, P_PER_PRIMITIVE_INPUTS, P_GL_DEPTH, P_HAS_SPEC_ID, P_ALPHA_TEST, P_INT_OUTPUTS, P_CONST_WRITTEN_OUTPUTS, P_RETYPE_OUTPUTS, P_SHUFFLE_PRECHECK,
  P_INTEGER_ONLY_INPUTS, P_PRIVATE_VIEWPORT_MASK, P_CAPS, P_EXTS, P_INT_TYPE, P_SCALAR_OF, P_BLOCK_ROWS, P_FUNCTIONS_NAMED, P_SUBGROUP_USED, P_TESS_MODES_SET,
- P_INS_WORDS, P_NINS) = range(1, 39)
+ P_INS_WORDS, P_NINS, P_TYPE_OP, P_STRIP_ARRAYS) = range(1, 41)   # PEANUTS(upstream-candidate): interface array reflection
 NONE = 0xFFFFFFFF
 
 
@@ -138,6 +138,17 @@ class Module:
         return tuple(self.res()) if self.call(P_INT_TYPE, t) else None
 
     def scalar_of(self, t): return self.call(P_SCALAR_OF, t)
+
+    # PEANUTS(upstream-candidate) begin: the same array introspection as the Python module
+    def op(self, t):
+        if t is None or not 0 <= t < NONE: return None
+        r = self.call(P_TYPE_OP, t)
+        return r - 1 if r else None
+
+    def strip_arrays(self, t):
+        self.call(P_STRIP_ARRAYS, t)
+        return tuple(self.res())
+    # PEANUTS end
 
     def resources(self):
         n = self.call(P_RESOURCES); r = self.res(); out, i = [], 0
@@ -218,6 +229,15 @@ def shuffle_lds(m, shared_max):
     py = spv.Module(m.data()); n = spv.shuffle_lds(py, shared_max)
     if n: m._reload(py.data())
     return n
+
+
+# PEANUTS(upstream-candidate) begin: as shuffle_lds, only modules with Input arrays need the Python rewrite
+def split_input_arrays(m, imap=None):
+    if not any(m.op(t) == spv.OP_TYPE_ARRAY for _, t in m.io(spv.SC_INPUT).values()): return []
+    py = spv.Module(m.data()); done = spv.split_input_arrays(py, imap)
+    if done: m._reload(py.data())
+    return done
+# PEANUTS end
 
 
 def dual_source(m):
