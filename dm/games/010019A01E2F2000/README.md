@@ -5,13 +5,13 @@
 
 Switch 1 update 1.1.0 (v131072). Manual testing on Odin 3 Portal covered roughly three hours of game progression, passing the first boss and continuing through several areas and saves at about 60 fps. Issues were fixed as they were encountered; gameplay with the fixes applied has remained stable, without recurring issues in the tested areas. Completion crashes, wrong scan-visor targets, translucent dark squares and material flicker were fixed in those areas. The player reports zone loading is mostly fixed after the sparse-volume row refinement. Areas beyond the approximately three hours tested remain unverified.
 
-Initial scene loading still had long frames. The changes are now ported from that tested baseline onto current dev; that new build still needs its own device run.
+Initial scene loading still had long frames. After porting the changes onto dev at `9d4bd345256170e91435ca2f00575e7cb221b30a`, the player confirmed the clean APK and full normal compiler output work in a further quick gameplay test.
 
 Tracing a large area-loading stutter led to shared improvements in partial texture decoding, staging memory use and sparse-volume uploads. Other games using these paths are likely to benefit too; cross-game performance gains have not yet been measured.
 
 ## Tested on
 
-Odin 3 Portal, Adreno 830, Android 15. Mr Purple T30 (26.3.0-T30-1.4.359) was used for most gameplay testing and worked well. Steven's V39 also appeared to work well. The Qualcomm system driver loaded the game successfully but had major visual issues.
+Odin 3 Portal, Adreno 830, 16 GB RAM, Android 15. Mr Purple T30 (26.3.0-T30-1.4.359) was used for most gameplay testing and worked well. Steven's V39 also appeared to work well. The Qualcomm system driver loaded the game successfully but had major visual issues.
 
 A controlled completion test delayed the CPU completion owner eight times by 250 ms. The corrected runtime survived a 100-second copied-save run into a later area at about 60 fps. The original failure was an empty three-entry timing pool at `main+0x115a2c`, with free RAM. Test-only delays are excluded from the submitted runtime.
 
@@ -31,7 +31,9 @@ Fresh targeted and full scans with the current tools reproduced all five profile
 
 The interpolation audit checked all 129,972 fragment shaders: 44,124 use input arrays, 27,346 disagree with their original headers, and 16,778 already agree. None had missing headers or unsupported mixed interpolation modes. This does not mean every affected material showed a visible defect.
 
-The corrected normal compiler passed 185 sample shaders spanning all 119 affected interpolation maps and every stage present in the game: all 256 modules validate and the 48 unaffected entries are byte-identical. Extended gameplay used a separate diagnostic copy correcting all 27,346 affected shaders (42,299 validated modules); the other 232,643 entries were unchanged. That copy kept its original stamp and was explicitly selected for testing. Full normal compilation and comparison against that working copy are still in progress; no same-output version alias is claimed.
+The corrected normal compiler passed 185 sample shaders spanning all 119 affected interpolation maps and every stage present in the game: all 256 modules validate and the 48 unaffected entries are byte-identical. Extended gameplay used a separate diagnostic copy correcting all 27,346 affected shaders (42,299 validated modules); the other 232,643 entries were unchanged. That copy kept its original stamp and was explicitly selected for testing. Full normal compilation then completed all 259,989 shaders, and all 330,231 saved modules passed SPIR-V validation. Comparison against the original library changes the same 27,346 fragment entries and leaves all other 232,643 entries byte-identical. The normal output differs from the diagnostic correction in 27,314 affected entries; the player confirmed the normal output works in a further quick gameplay test. No same-output version alias is claimed.
+
+Against the dev baseline, a sample of every 25th map key contains 15,611 entries after adding dependencies. Both builds validate 21,154 modules; 4,843 entry hashes differ (2,174 fragment and 2,669 vertex), with the shader ABI unchanged. Cross-game impact has not been measured.
 
 ## Found on this game
 
@@ -46,8 +48,6 @@ The corrected normal compiler passed 185 sample shaders spanning all 119 affecte
 
 ## Open
 
-- Finish normal compiler verification and the shader impact report against current dev.
-- Test the current-dev APK on the device; existing clean gameplay evidence is from the earlier baseline.
-- Agree with the maintainer on the generated 33 MB shader map before submission.
+- Agree with the maintainer on the generated 33 MB shader map; it is held in a separate local commit pending approval.
 - Full current system-driver coverage, other games affected by shared fixes, later-game areas and base-game-only builds are untested.
 - No alternate frame-rate caps are offered or measured. The game keeps its original pacing.
