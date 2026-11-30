@@ -48,6 +48,5 @@ Against the dev baseline, a sample of every 25th map key contains 15,611 entries
 
 ## Open
 
-- Agree with the maintainer on the generated 33 MB shader map; it is held in a separate local commit pending approval.
 - Full current system-driver coverage, other games affected by shared fixes, later-game areas and base-game-only builds are untested.
 - No alternate frame-rate caps are offered or measured. The game keeps its original pacing.
